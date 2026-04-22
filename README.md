@@ -26,7 +26,7 @@ files are in the tree.
 
 ## Quickstart
 
-Grab an `app_id` + `api_key` from the [dashboard](https://beacon-web-35a.pages.dev/app),
+Grab an `app_id` + `api_key` from the [dashboard](https://usedropcontroller.dev/app),
 then:
 
 ```gdscript
@@ -64,7 +64,7 @@ func _on_controller_input(player: Dictionary, input: Dictionary) -> void:
         print("%s pressed %s" % [player.name, input.button])
 ```
 
-See the [full docs](https://beacon-web-35a.pages.dev/docs) for the
+See the [full docs](https://usedropcontroller.dev/docs) for the
 controller-template catalog, input payload shapes, persistent player
 profiles, and the connectivity model.
 

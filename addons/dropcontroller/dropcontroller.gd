@@ -27,7 +27,7 @@ class_name DropController extends RefCounted
 ##             print("%s pressed %s" % [p.name, input.button]))
 ## [/codeblock]
 
-const _DEFAULT_API_URL := "https://beacon-web-35a.pages.dev"
+const _DEFAULT_API_URL := "https://usedropcontroller.dev"
 
 ## Create a new room and open the host signaling WebSocket. Returns a
 ## [DropControllerRoom] (or null on error — see the editor log for details).
