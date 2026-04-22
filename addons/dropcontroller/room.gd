@@ -1,4 +1,4 @@
-class_name BeaconRoom extends Node
+class_name DropControllerRoom extends Node
 
 ## A host-side room that phones connect to. Surface events as signals;
 ## expose methods for broadcasting, kicking, template switching, and
@@ -44,7 +44,7 @@ var _ice_servers: Array
 var _transport: String
 var _ws: WebSocketPeer
 var _ws_opened_once: bool = false
-var _peers: Dictionary = {}  # player_id -> BeaconPeer
+var _peers: Dictionary = {}  # player_id -> DropControllerPeer
 var _closed: bool = false
 
 # === Lifecycle ===
@@ -63,7 +63,7 @@ func _init_with(params: Dictionary) -> void:
 	var ws_url := _host_ws_url + "?key=" + String(_api_key).uri_encode()
 	var err := _ws.connect_to_url(ws_url)
 	if err != OK:
-		push_error("BeaconRoom: WebSocket connect failed (%d)" % err)
+		push_error("DropControllerRoom: WebSocket connect failed (%d)" % err)
 
 func _process(_delta: float) -> void:
 	if _closed:
@@ -89,7 +89,7 @@ func _poll_ws() -> void:
 		# Signaling WS is gone. v0 tears down; a future revision can
 		# mirror the JS SDK's reconnect schedule to ride out host WS blips.
 		if _ws_opened_once:
-			push_warning("BeaconRoom: signaling WS closed")
+			push_warning("DropControllerRoom: signaling WS closed")
 			_closed = true
 
 # === Server message dispatch ===
@@ -132,11 +132,11 @@ func _handle_server_message(msg: Dictionary) -> void:
 		"ping":
 			_send_ws({"type": "pong"})
 		"error":
-			push_warning("BeaconRoom: server error: %s" % msg.get("message", ""))
+			push_warning("DropControllerRoom: server error: %s" % msg.get("message", ""))
 
 func _on_player_join(player: Dictionary) -> void:
 	players[player.id] = player
-	var peer := BeaconPeer.new({
+	var peer := DropControllerPeer.new({
 		"role": "host",
 		"remote_id": player.id,
 		"ice_servers": _ice_servers,

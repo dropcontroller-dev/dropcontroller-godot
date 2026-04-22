@@ -1,20 +1,20 @@
-class_name Beacon extends RefCounted
+class_name DropController extends RefCounted
 
-## Host SDK entry point. `Beacon.host()` creates a new room on the server
-## and returns a [BeaconRoom] node ready to be added to your scene tree.
+## Host SDK entry point. `DropController.host()` creates a new room on the server
+## and returns a [DropControllerRoom] node ready to be added to your scene tree.
 ##
 ## Example:
 ## [codeblock]
 ## extends Node
 ##
 ## func _ready() -> void:
-##     var room := await Beacon.host({
+##     var room := await DropController.host({
 ##         "app_id": "app_xxxxxxxxxxxx",
 ##         "api_key": "bk_xxxxxxxxxxxx",
 ##         "controller_template": "gamepad",
 ##     })
 ##     if room == null:
-##         push_error("Beacon.host failed")
+##         push_error("DropController.host failed")
 ##         return
 ##     add_child(room)  # needed for polling
 ##     print("Room code: ", room.code)
@@ -30,7 +30,7 @@ class_name Beacon extends RefCounted
 const _DEFAULT_API_URL := "https://beacon-web-35a.pages.dev"
 
 ## Create a new room and open the host signaling WebSocket. Returns a
-## [BeaconRoom] (or null on error — see the editor log for details).
+## [DropControllerRoom] (or null on error — see the editor log for details).
 ##
 ## `options` keys:
 ##   - app_id (required): your `app_xxx` from the dashboard
@@ -38,9 +38,9 @@ const _DEFAULT_API_URL := "https://beacon-web-35a.pages.dev"
 ##   - controller_template (optional): override the app's default template
 ##   - transport (optional): "auto" | "local-only" | "relay-only"; default "auto"
 ##   - api_url (optional): override the API origin (self-host / testing)
-static func host(options: Dictionary) -> BeaconRoom:
+static func host(options: Dictionary) -> DropControllerRoom:
 	if not options.has("app_id") or not options.has("api_key"):
-		push_error("Beacon.host: options.app_id and options.api_key are required")
+		push_error("DropController.host: options.app_id and options.api_key are required")
 		return null
 
 	var api_url: String = options.get("api_url", _DEFAULT_API_URL)
@@ -63,12 +63,12 @@ static func host(options: Dictionary) -> BeaconRoom:
 		JSON.stringify(create_body)
 	)
 	if create_res.status != 201:
-		push_error("Beacon.host: room creation failed (%d): %s" % [create_res.status, create_res.body])
+		push_error("DropController.host: room creation failed (%d): %s" % [create_res.status, create_res.body])
 		return null
 
 	var created = JSON.parse_string(create_res.body)
 	if not (created is Dictionary):
-		push_error("Beacon.host: unparseable create response")
+		push_error("DropController.host: unparseable create response")
 		return null
 
 	# 2. Get TURN credentials. Skipped entirely when local-only — no need to
@@ -78,8 +78,8 @@ static func host(options: Dictionary) -> BeaconRoom:
 		ice_servers = await _fetch_ice_servers(api_url, created.code)
 
 	# 3. Build the Room node. Caller adds it to the scene tree.
-	var room := BeaconRoom.new()
-	room.name = "BeaconRoom"
+	var room := DropControllerRoom.new()
+	room.name = "DropControllerRoom"
 	room._init_with({
 		"api_url": api_url,
 		"api_key": options.api_key,
@@ -109,7 +109,7 @@ static func _fetch_ice_servers(api_url: String, code: String) -> Array:
 
 # === HTTP helper ===
 # Temporary HTTPRequest node attached to the scene tree for one request
-# then freed. Keeps Beacon.host() usable as a static entry point without
+# then freed. Keeps DropController.host() usable as a static entry point without
 # requiring the caller to manage Node lifecycle.
 static func _http_json(
 	url: String,
@@ -119,7 +119,7 @@ static func _http_json(
 ) -> Dictionary:
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree == null:
-		push_error("Beacon: no active SceneTree — call Beacon.host from a node-scope context")
+		push_error("DropController: no active SceneTree — call DropController.host from a node-scope context")
 		return {"status": 0, "body": ""}
 	var req := HTTPRequest.new()
 	tree.root.add_child(req)

@@ -1,4 +1,4 @@
-class_name BeaconAvatar extends RefCounted
+class_name DropControllerAvatar extends RefCounted
 
 ## Deterministic SVG avatar generator. Mirrors the phone's rendering
 ## so your game can draw the same avatar next to a player's score.

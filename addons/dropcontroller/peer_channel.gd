@@ -1,4 +1,4 @@
-class_name BeaconPeer extends RefCounted
+class_name DropControllerPeer extends RefCounted
 
 ## WebRTC peer for a single phone. Handles SDP/ICE negotiation and the
 ## data channel on which inputs actually travel.

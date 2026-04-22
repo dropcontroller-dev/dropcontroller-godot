@@ -1,30 +1,27 @@
-# Beacon SDK for Godot
+# DropController SDK for Godot
 
-> **Pre-release.** The package name is provisional — will be renamed to
-> match the final product brand before the first public release.
-
-Godot 4.x host SDK for **poketsticks** — turn any phone into a game
+Godot 4.x host SDK for **DropController** — turn any phone into a game
 controller via QR code. No app install on the phone, no native plugin in
 your project (Godot ships WebRTC + WebSocket in core).
 
 ## Install
 
-Drop the `addons/beacon/` directory into your Godot project's
+Drop the `addons/dropcontroller/` directory into your Godot project's
 `addons/` folder:
 
 ```
 your-game/
 └── addons/
-    └── beacon/
-        ├── beacon.gd
+    └── dropcontroller/
+        ├── dropcontroller.gd
         ├── room.gd
         ├── peer_channel.gd
         └── avatar.gd
 ```
 
 No `plugin.cfg` needed — the scripts auto-register via Godot 4's
-`class_name` globals. `Beacon`, `BeaconRoom`, `BeaconPeer`, and
-`BeaconAvatar` are all available anywhere in your project once the
+`class_name` globals. `DropController`, `DropControllerRoom`, `DropControllerPeer`, and
+`DropControllerAvatar` are all available anywhere in your project once the
 files are in the tree.
 
 ## Quickstart
@@ -35,16 +32,16 @@ then:
 ```gdscript
 extends Node
 
-var room: BeaconRoom
+var room: DropControllerRoom
 
 func _ready() -> void:
-    room = await Beacon.host({
+    room = await DropController.host({
         "app_id": "app_xxxxxxxxxxxx",
         "api_key": "bk_xxxxxxxxxxxx",   # keep server-side in prod
         "controller_template": "gamepad",
     })
     if room == null:
-        push_error("Beacon.host failed — see the editor log")
+        push_error("DropController.host failed — see the editor log")
         return
     add_child(room)
 
@@ -73,10 +70,10 @@ profiles, and the connectivity model.
 
 ## API reference
 
-### `Beacon.host(options) -> BeaconRoom`
+### `DropController.host(options) -> DropControllerRoom`
 
 Async (returns via `await`). Creates a room on the server and returns
-a `BeaconRoom` you add to your scene tree.
+a `DropControllerRoom` you add to your scene tree.
 
 Options:
 - `app_id` (required)
@@ -85,7 +82,7 @@ Options:
 - `transport` (optional — `"auto"` / `"local-only"` / `"relay-only"`, default `"auto"`)
 - `api_url` (optional — override the API origin for self-host / testing)
 
-### `BeaconRoom` (extends `Node`)
+### `DropControllerRoom` (extends `Node`)
 
 Fields:
 - `code: String` — 4-char join code
@@ -108,15 +105,15 @@ Methods:
 - `kick(player_id: String)`
 - `close()` — end the session
 
-### `BeaconAvatar`
+### `DropControllerAvatar`
 
 Static helpers for rendering player avatars. Outputs are SVG strings;
 load them with your preferred SVG-to-texture addon.
 
-- `BeaconAvatar.render_svg(style, seed, display_name) -> String`
-- `BeaconAvatar.render_data_url(style, seed, display_name) -> String`
-- `BeaconAvatar.render_player_svg(player: Dictionary) -> String`
-- `BeaconAvatar.render_player_data_url(player: Dictionary) -> String`
+- `DropControllerAvatar.render_svg(style, seed, display_name) -> String`
+- `DropControllerAvatar.render_data_url(style, seed, display_name) -> String`
+- `DropControllerAvatar.render_player_svg(player: Dictionary) -> String`
+- `DropControllerAvatar.render_player_data_url(player: Dictionary) -> String`
 
 The `player_*` variants take a Player dictionary (as supplied by
 `player_joined`) and handle the "guest — no profile" fallback
