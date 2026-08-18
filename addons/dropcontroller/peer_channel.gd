@@ -30,15 +30,17 @@ func _init(opts: Dictionary) -> void:
 	_pc.session_description_created.connect(_on_sdp)
 	_pc.ice_candidate_created.connect(_on_ice)
 	_pc.data_channel_received.connect(_on_dc_received)
-	# Host is the offerer — create the negotiated data channel up front.
-	# Both sides use id=1 + negotiated=true so no extra DTLS round-trip is
-	# needed for channel setup.
+	# Host is the offerer and owns the data channel. This MUST be an in-band
+	# (DCEP-negotiated) channel: the phone never calls createDataChannel, it
+	# only listens on `ondatachannel`, and that event never fires for a
+	# pre-negotiated channel. A `negotiated: true` channel here opens locally
+	# as soon as SCTP is up — so it *looks* healthy — while the phone never
+	# sees a channel at all and every byte silently falls back to the relay.
+	# Label + options match packages/sdk-js/src/peer.ts.
 	if _role == "host":
-		_dc = _pc.create_data_channel("beacon", {
-			"id": 1,
-			"negotiated": true,
-			"ordered": true,
-		})
+		_dc = _pc.create_data_channel("beacon", {"ordered": true})
+		if _dc == null:
+			push_error("DropControllerPeer: create_data_channel failed — is the WebRTC extension installed? See DropController.webrtc_available()")
 
 ## Kick off SDP negotiation from the host side.
 func create_offer() -> void:
@@ -86,6 +88,13 @@ func handle_signal(msg: Dictionary) -> void:
 		"relay-data":
 			var bytes := Marshalls.base64_to_raw(msg.payload)
 			_dispatch_bytes(bytes)
+
+## True when the WebRTC data channel to this phone is actually open, i.e.
+## traffic is flowing peer-to-peer rather than through the server relay.
+## This is local ground truth from the SCTP stack — unlike the server's
+## `transport` string it can never be stale.
+func channel_open() -> bool:
+	return _dc != null and _dc.get_ready_state() == WebRTCDataChannel.STATE_OPEN
 
 func close() -> void:
 	if _dc != null:

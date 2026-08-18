@@ -1,39 +1,104 @@
 # DropController SDK for Godot
 
 Godot 4.x host SDK for **DropController** — turn any phone into a game
-controller via QR code. No app install on the phone, no native plugin in
-your project (Godot ships WebRTC + WebSocket in core).
+controller via QR code. No app install on the phone.
 
-Local-first WebRTC data channels with a transparent TURN-relay fallback,
-so the same code works on a LAN, across NATs, or over cellular.
+Local-first WebRTC data channels with a transparent TURN-relay fallback, so the
+same code works on a LAN, across NATs, or over cellular.
+
+This repository is itself a runnable Godot project: clone it, open it in
+Godot 4, set your credentials (below) and press play.
+
+## Requirements
+
+| | |
+|---|---|
+| **Godot** | 4.2+ (developed and tested against 4.4) |
+| **WebRTC** | `webrtc-native` GDExtension — **required on desktop**, see below |
+| **Server wire protocol** | v1 (JSON over the data channel, JSON signaling envelope) |
+
+### The WebRTC extension is not optional on desktop
+
+Godot ships `WebRTCPeerConnection` in core as an **interface only**. There is no
+desktop implementation until you install the
+[webrtc-native](https://github.com/godotengine/webrtc-native/releases)
+GDExtension. Without it you get:
+
+```
+WARNING: No default WebRTC extension configured.
+ERROR: Required virtual method WebRTCPeerConnectionExtension::_initialize must
+       be overridden before calling.
+```
+
+…every peer fails to negotiate, and because the SDK falls back to the relay
+path when the data channel is not open, **it half-works** — inputs still
+arrive, via the server, which is exactly the case that is hardest to attribute.
+
+Install it by downloading the release archive and unpacking it so you have
+`addons/webrtc/` (alongside `addons/dropcontroller/`) in your project. Web
+exports need nothing: the browser is the implementation.
+
+Check it at startup rather than letting the first phone to join discover it:
+
+```gdscript
+if not DropController.webrtc_available():
+    push_error("Install the webrtc-native GDExtension — players will be relayed")
+```
+
+`host()` also pushes a warning of its own when the implementation is missing.
 
 ## Install
 
-Drop the `addons/dropcontroller/` directory into your Godot project's
-`addons/` folder:
+Copy `addons/dropcontroller/` into your project's `addons/` folder:
 
 ```
 your-game/
 └── addons/
-    └── dropcontroller/
-        ├── dropcontroller.gd
-        ├── room.gd
-        ├── peer_channel.gd
-        └── avatar.gd
+    ├── dropcontroller/     ← this SDK
+    └── webrtc/             ← the webrtc-native GDExtension (desktop)
 ```
 
-No `plugin.cfg` needed — the scripts auto-register via Godot 4's
-`class_name` globals. `DropController`, `DropControllerRoom`,
-`DropControllerPeer`, and `DropControllerAvatar` are all available
-anywhere in your project once the files are in the tree.
+The scripts auto-register via Godot 4's `class_name` globals, so
+`DropController`, `DropControllerRoom`, `DropControllerQR`,
+`DropControllerJoinCard` and `DropControllerAvatar` are available anywhere in
+your project. A `plugin.cfg` is included for Asset Library installs; you do not
+need to enable the plugin for the SDK to work.
 
-A Godot Asset Library listing is on the way; for now the drop-in install
-above is the canonical path.
+## Credentials
+
+Grab an `app_id` + `api_key` from the [dashboard](https://usedropcontroller.dev/app).
+
+**Do not paste them into a script you commit.** `host()` reads
+`DROPCONTROLLER_APP_ID` and `DROPCONTROLLER_API_KEY` from the environment when
+they are not passed explicitly, and `DropController.credentials()` will also
+read a gitignored `ConfigFile`:
+
+```gdscript
+# user:// resolves outside your project, so this can never be committed.
+# [dropcontroller]
+# app_id="app_xxxxxxxxxxxx"
+# api_key="bk_xxxxxxxxxxxx"
+var opts := DropController.credentials()   # env first, then user://dropcontroller.cfg
+opts["controller_template"] = "gamepad"
+var room := await DropController.host(opts)
+```
+
+> ### ⚠️ An `api_key` cannot be kept secret in a distributed build
+>
+> Other SDKs can tell you to "keep the key server-side", but in Godot **the SDK
+> is the host** — the key has to be wherever the host runs. If you ship a game
+> binary with a key in it, that key is extractable by anyone you hand the build
+> to, and it can create rooms and spend your quota.
+>
+> Today this SDK is suitable for **builds you control**: an arcade cabinet, an
+> installation, a local event, a machine you run yourself. There is currently no
+> short-lived host-token exchange, so for a game distributed to strangers there
+> is no way to use this safely yet. If that is your case, please
+> [open an issue](https://github.com/dropcontroller-dev/dropcontroller-godot/issues) —
+> it is the change that would unblock you and it needs to be prioritised by
+> demand.
 
 ## Quickstart
-
-Grab an `app_id` + `api_key` from the [dashboard](https://usedropcontroller.dev/app),
-then:
 
 ```gdscript
 extends Node
@@ -41,213 +106,294 @@ extends Node
 var room: DropControllerRoom
 
 func _ready() -> void:
-    room = await DropController.host({
-        "app_id": "app_xxxxxxxxxxxx",
-        "api_key": "bk_xxxxxxxxxxxx",   # keep server-side in prod
-        "controller_template": "gamepad",
-    })
+    var opts := DropController.credentials()
+    opts["controller_template"] = "gamepad"
+
+    room = await DropController.host(opts)
     if room == null:
         push_error("DropController.host failed — see the editor log")
         return
-    add_child(room)
+    add_child(room)   # required: the room polls its sockets in _process
 
-    print("Room code: ", room.code)
-    print("QR URL:    ", room.qr_url)
-    # Render room.qr_url as a QR on-screen with your favourite library.
+    # Show a QR the phone can scan, plus the code and a live status line.
+    var card := DropControllerJoinCard.new()
+    add_child(card)
+    card.show_room(room)
 
     room.player_joined.connect(_on_player_joined)
-    room.player_left.connect(_on_player_left)
     room.controller_input.connect(_on_controller_input)
 
 func _on_player_joined(player: Dictionary) -> void:
-    print("%s joined — transport=%s" % [player.name, player.transport])
-
-func _on_player_left(player: Dictionary, reason: String) -> void:
-    print("%s left (%s)" % [player.name, reason])
+    print("%s joined" % player.name)
 
 func _on_controller_input(player: Dictionary, input: Dictionary) -> void:
-    if input.type == "button" and input.pressed:
-        print("%s pressed %s" % [player.name, input.button])
+    match input.type:
+        "stick":
+            if input.stick == "left":
+                _move(player.id, Vector2(input.x, input.y))
+        "button":
+            if input.pressed:
+                _press(player.id, input.button)
 ```
 
-That's the whole loop: `host()` returns a node, you `add_child` it, and
-the room emits signals for every player + input until you `close()` it.
+Calling `host()` from `_ready()` is supported — the SDK defers its own scene-tree
+work so you do not have to await a frame first.
 
-## Basic usage
+A complete, runnable version of this — including a log of every payload a phone
+sends — is in [`examples/quickstart/`](examples/quickstart/quickstart.gd).
 
-The patterns below cover the common cases. The [full
-docs](https://usedropcontroller.dev/docs) cover everything else
-(controller-template catalog, input payload shapes, persistent player
-profiles, the connectivity model).
+## Rendering the QR
 
-### Reading inputs
+`room.qr_url` is the URL to encode. The SDK ships a QR encoder so you do not
+need an addon:
 
-`controller_input` fires for every event coming off any connected phone.
-The `input` dictionary mirrors the JS SDK's wire shape — branch on
-`input.type` to handle each kind:
+```gdscript
+# Simplest: the whole join panel — QR, code, and connection status.
+var card := DropControllerJoinCard.new()
+add_child(card)
+card.show_room(room)
+
+# Or just the texture, to place yourself.
+$TextureRect.texture = DropControllerQR.encode_to_texture(room.qr_url)
+
+# Or the raw module grid, to draw it your own way.
+var qr := DropControllerQR.encode(room.qr_url)   # { ok, size, modules, ... }
+```
+
+`DropControllerQR` implements ISO/IEC 18004 byte mode, versions 1–10, all four
+error-correction levels. It is verified against an independent encoder
+module-for-module and round-tripped through a decoder — see
+[`tests/verify_qr.py`](tests/verify_qr.py).
+
+If you render the grid yourself, keep the 4-module light quiet zone and use
+nearest-neighbour filtering; a smoothed QR scans noticeably worse.
+
+## Reading inputs
+
+`controller_input` fires for every event from any connected phone. Payload
+shapes are template-specific.
+
+📋 **[`docs/PAYLOADS.md`](docs/PAYLOADS.md) is the authoritative reference for
+the `gamepad` template** — it is generated from the controller template's own
+source, not written by hand, so it cannot drift.
+
+The three that most often catch people out:
+
+- **The d-pad is not a button.** It has `type: "dpad"` and a `direction`
+  (`"up"`/`"right"`/`"down"`/`"left"`/`"none"`), not `type: "button"` with
+  `button: "up"`. There are no diagonals. When `direction` is `"none"` there is
+  **no `pressed` key at all**, so read it with `input.get("pressed", false)`.
+- **The shoulders are `type: "trigger"`, not `type: "button"`.** `lb` and `rb`
+  arrive alongside `lt`/`rt`, distinguished by `button`.
+- **Triggers are digital.** There is no `value` and no `trigger` key — only
+  `button`, `side` and a boolean `pressed`.
 
 ```gdscript
 func _on_controller_input(player: Dictionary, input: Dictionary) -> void:
     match input.type:
         "button":
-            # input.button: "a" / "b" / "x" / "y" / "up" / "down" / ...
-            # input.pressed: true on down, false on release
+            # a / b / x / y — and the stick clicks ls / rs, which fire on
+            # every stick grab. Expect a flood if you log unmapped buttons.
             if input.pressed:
-                _handle_press(player.id, input.button)
+                _press(player.id, input.button)
         "stick":
-            # input.stick: "left" / "right"
-            # input.x, input.y: floats in [-1, 1]
-            _move_player(player.id, Vector2(input.x, input.y))
+            # stick: "left" / "right"; x, y are floats in [-1, 1], y down-positive.
+            _move(player.id, Vector2(input.x, input.y))
+        "dpad":
+            # "none" carries no `pressed` key — hence the default.
+            _dpad(player.id, input.direction, input.get("pressed", false))
         "trigger":
-            # input.trigger: "lt" / "rt"; input.value: float [0, 1]
+            # Both shoulders (lb/rb) and triggers (lt/rt). Digital.
+            _trigger(player.id, input.button, input.pressed)
+        "system":
+            # id: "select" / "start"
             pass
+        "pause":
+            # Emitted in addition to the `system` event, on START press only.
+            _toggle_pause()
+        _:
+            push_warning("unhandled payload: %s" % JSON.stringify(input))
 ```
 
-### Broadcasting game state to phones
+Keeping that final `_:` branch while you build is the cheapest way to notice a
+payload you have not mapped.
 
-Phones render whatever state the host pushes via `set_game_state` — score
-counters, "your turn" markers, screen flashes, etc. State is shallow-merged
-on the phone side, so you only need to send the keys that changed.
+## Connection quality: direct vs relay
+
+Every player **starts on the relay**. That is not a failure — the room really
+does carry their input through the server until their WebRTC connection is up,
+and the phone only reports its transport once its ICE candidate pair is
+nominated. Reading `player.transport` right after `player_joined` will always
+say `"relay"`.
+
+```gdscript
+# Local ground truth from this process's own data channel. Cannot be stale.
+if room.is_direct(player.id):
+    ...
+
+room.direct_players()   # ids currently on a direct peer-to-peer channel
+
+# The server's view, which the phone updates when its ICE settles.
+room.transport_changed.connect(func(player: Dictionary, transport: String) -> void:
+    print("%s → %s" % [player.name, transport]))
+```
+
+The upgrade normally lands within a couple of seconds of joining. If it never
+arrives, the connection has settled on relay for real — usually a symmetric NAT,
+or no WebRTC implementation in the build (see Requirements above).
+
+## Broadcasting game state to phones
+
+Phones render whatever state the host pushes. State is shallow-merged on the
+phone side, so send only the keys that changed.
 
 ```gdscript
 room.set_game_state({ "score": score, "round": round_index })
-# Pause: phones grey out their controls until you unpause.
-room.set_game_state({ "paused": true })
-```
+room.set_game_state({ "paused": true })   # phones grey out their controls
 
-For game-specific custom messages, use `broadcast` (to everyone) or
-`send_to` (a single phone):
-
-```gdscript
 room.broadcast({ "type": "round_start", "timer": 30 })
 room.send_to(player.id, { "type": "secret_tip", "text": "press Y" })
 ```
 
-### Swapping the controller layout mid-session
-
-Each app has a default controller template configured in the dashboard,
-but the host can switch templates at runtime — useful for menus vs.
-gameplay, or party-game minigame transitions.
+## Swapping the controller layout mid-session
 
 ```gdscript
 room.set_template("trivia-buzzer")
-# … later …
 room.set_template("gamepad")
 ```
 
-### Rendering player avatars
+## Rendering player avatars
 
-`DropControllerAvatar` produces the same SVG byte-for-byte as the web and
-Unity SDKs, so the avatar a player sees on their phone matches the one
-your game renders for them.
+`DropControllerAvatar` produces the same SVG as the web and Unity SDKs, so the
+avatar a player sees on their phone matches the one your game draws. Godot 4
+rasterises SVG in core — no addon needed:
 
 ```gdscript
 func _on_player_joined(player: Dictionary) -> void:
-    var svg := DropControllerAvatar.render_player_svg(player)
-    # Load the SVG with your preferred SVG-to-texture addon, or use the
-    # data URL form with a web-view / HTML rich-text node.
-    var data_url := DropControllerAvatar.render_player_data_url(player)
+    var img := Image.new()
+    img.load_svg_from_string(DropControllerAvatar.render_player_svg(player), 4.0)
+    $Avatar.texture = ImageTexture.create_from_image(img)
 ```
 
-### Cleaning up
+The `scale` argument (`4.0`) is the rasterisation factor — the source SVGs are
+100×100, so that yields a 400×400 texture. `render_player_svg` handles the
+"guest joined without a profile" fallback for you.
 
-The room owns its WebSocket + every per-player WebRTC peer. Close it on
-quit or scene change so the server frees the room and the phones see a
-clean disconnect:
+## Cleaning up
+
+The room closes itself when the game quits or the node is freed, so a
+force-quit does not leave rooms open server-side. Call `close()` yourself to end
+a session early — it is idempotent:
 
 ```gdscript
-func _exit_tree() -> void:
-    if room and is_instance_valid(room):
-        room.close()
+room.close()
 ```
+
+Closing is deliberately *not* tied to leaving the scene tree: reparenting or a
+scene swap should not invalidate a live join code.
 
 ## API reference
 
-### `DropController.host(options) -> DropControllerRoom`
+### `DropController`
 
-Async (returns via `await`). Creates a room on the server and returns a
-`DropControllerRoom` you add to your scene tree. Returns `null` and logs
-to the editor on failure (bad credentials, network down, etc.).
+| Member | Notes |
+|---|---|
+| `host(options) -> DropControllerRoom` | Async (`await`). Returns `null` on failure and logs the specific reason |
+| `credentials(path := CREDENTIALS_PATH) -> Dictionary` | Reads `app_id`/`api_key` from env, then a `ConfigFile` |
+| `webrtc_available() -> bool` | False on desktop without the webrtc-native GDExtension |
+
+`host()` options:
 
 | Option | Required | Default | Notes |
 |---|---|---|---|
-| `app_id` | yes | — | From `https://usedropcontroller.dev/app` |
-| `api_key` | yes | — | Keep server-side in production builds |
+| `app_id` | yes | `$DROPCONTROLLER_APP_ID` | From the dashboard |
+| `api_key` | yes | `$DROPCONTROLLER_API_KEY` | See the security note above |
 | `controller_template` | no | app default | Overrides the dashboard default |
 | `transport` | no | `"auto"` | `"auto"` / `"local-only"` / `"relay-only"` |
 | `api_url` | no | prod | Override origin for self-host / testing |
 
-### `DropControllerRoom` — fields
+### `DropControllerRoom`
 
 | Field | Type | Notes |
 |---|---|---|
 | `code` | `String` | 4-char join code (display this) |
-| `qr_url` | `String` | Encode this into the QR you render |
+| `qr_url` | `String` | URL to encode into the QR |
 | `controller_template` | `String` | Currently active template |
 | `players` | `Dictionary` | Snapshot, keyed by player id |
 
-### `DropControllerRoom` — signals
-
 | Signal | Fires when |
 |---|---|
-| `player_joined(player)` | A phone successfully joins |
+| `player_joined(player)` | A phone joins. `player.transport` is `"relay"` at this point |
 | `player_left(player, reason)` | `reason` ∈ `"left"` / `"disconnected"` / `"kicked"` |
-| `controller_input(player, input)` | Every input event from any phone |
-| `transport_changed(player, transport)` | Effective transport flipped (LAN ↔ relay) |
+| `controller_input(player, input)` | Every input event — see `docs/PAYLOADS.md` |
+| `transport_changed(player, transport)` | The phone reported a new transport |
 | `host_connection_changed(state)` | Signaling WS state changed |
-
-### `DropControllerRoom` — methods
 
 | Method | Notes |
 |---|---|
-| `broadcast(payload)` | Send `payload` to every connected phone |
+| `is_direct(player_id) -> bool` | Data channel open — local truth, never stale |
+| `direct_players() -> Array` | Ids currently on a direct channel |
+| `broadcast(payload)` | Send to every connected phone |
 | `send_to(player_id, payload)` | Send to a single phone |
 | `set_template(template_id)` | Swap the controller layout mid-session |
 | `set_game_state(state)` | Partial state merge on the phone side |
-| `kick(player_id)` | Force-disconnect a single player |
-| `close()` | End the session, free server resources |
+| `kick(player_id)` | Force-disconnect a player |
+| `close()` | End the session. Idempotent; also runs automatically on quit |
+
+### `DropControllerQR`
+
+| Member | Notes |
+|---|---|
+| `encode(text, ec_level := "M") -> Dictionary` | `{ ok, error, version, size, mask, modules }` |
+| `encode_to_image(text, ec_level, module_px, quiet_zone, dark, light) -> Image` | |
+| `encode_to_texture(...) -> ImageTexture` | Same arguments as `encode_to_image` |
+
+### `DropControllerJoinCard`
+
+A `PanelContainer` showing the QR, the code and a status line. `show_room(room)`
+to point it at a room; `module_px`, `ec_level` and `auto_hide_when_joined` are
+exported.
 
 ### `DropControllerAvatar`
 
-Static helpers. Outputs are SVG strings; load them with your preferred
-SVG-to-texture addon, or use the data-URL form with a web-view.
+- `render_svg(style, seed, display_name) -> String`
+- `render_data_url(style, seed, display_name) -> String`
+- `render_player_svg(player: Dictionary) -> String`
+- `render_player_data_url(player: Dictionary) -> String`
 
-- `DropControllerAvatar.render_svg(style, seed, display_name) -> String`
-- `DropControllerAvatar.render_data_url(style, seed, display_name) -> String`
-- `DropControllerAvatar.render_player_svg(player: Dictionary) -> String`
-- `DropControllerAvatar.render_player_data_url(player: Dictionary) -> String`
+The `player_*` variants take the dictionary from `player_joined` directly and
+handle the guest fallback.
 
-The `player_*` variants accept the dictionary supplied by
-`player_joined` directly and handle the "guest — no profile" fallback.
+## Tests
 
-## Compatibility
+```bash
+godot --headless --path . --script res://tests/payload_test.gd   # input contract
+godot --headless --path . --script res://tests/qr_test.gd > /tmp/qr.txt
+python3 tests/verify_qr.py /tmp/qr.txt                           # QR correctness
+```
 
-- **Godot:** 4.2+. Requires `WebRTCPeerConnection` + `WebSocketPeer` in core.
-- **Server wire protocol:** v1 (JSON over the data channel, JSON signaling envelope).
-- **Platforms:** anywhere Godot runs — desktop, mobile, web exports.
-  WebRTC behaviour on web exports is bounded by browser capabilities.
+`tests/gen_payload_fixtures.ts` regenerates the input fixtures and
+`docs/PAYLOADS.md` from the controller template's own source. It runs in the
+monorepo, where that source lives.
 
 ## Not yet implemented
 
-The JS SDK shape is the authoritative API target; a few pieces aren't
-ported yet:
+The JS SDK shape is the authoritative API target; a few pieces aren't ported:
 
 - `room.ask(target, question, opts)` / `room.on_answer(...)` — the Q&A flow
-- `room.get_player_data` / `room.set_player_data` / `room.delete_player_data` — per-player persistent storage
-- Host-side auto-reconnect on WS drop (the server-side 60s grace still
-  applies; the client just doesn't try to re-attach yet)
+- `room.get_player_data` / `set_player_data` / `delete_player_data` — per-player storage
+- Host-side auto-reconnect on WS drop (the server-side 60s grace still applies;
+  the client just doesn't re-attach yet)
 
-If one of these is blocking your game, please [open an issue](https://github.com/dropcontroller-dev/dropcontroller-godot/issues).
+If one of these is blocking your game, please
+[open an issue](https://github.com/dropcontroller-dev/dropcontroller-godot/issues).
 
 ## Learn more
 
-- [Full DropController docs](https://usedropcontroller.dev/docs) —
-  concepts, controller templates, profiles, connectivity model
-- [Dashboard](https://usedropcontroller.dev/app) — apps, API keys,
-  controller layout customizer
+- [Full DropController docs](https://usedropcontroller.dev/docs)
+- [Dashboard](https://usedropcontroller.dev/app) — apps, API keys, layout customizer
 - [Pricing & limits](https://usedropcontroller.dev/docs#pricing)
-- [Other SDKs](https://github.com/dropcontroller-dev) — JS / Phaser /
-  Bevy / LÖVE / Unity, all sharing the same wire protocol
+- [Other SDKs](https://github.com/dropcontroller-dev) — JS / Phaser / Bevy / LÖVE / Unity
 
 ## License
 

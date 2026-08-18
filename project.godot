@@ -1,0 +1,25 @@
+; DropController Godot SDK — this repository is itself a runnable Godot
+; project. Clone it, open it in Godot 4, put your credentials in
+; examples/quickstart (see the README) and press play.
+;
+; To use the SDK in your own game you only need the addons/dropcontroller
+; directory; everything else here is the demo and its tests.
+
+config_version=5
+
+[application]
+
+config/name="DropController Godot SDK"
+config/description="Runnable quickstart for the DropController host SDK."
+run/main_scene="res://examples/quickstart/quickstart.tscn"
+config/features=PackedStringArray("4.2", "GL Compatibility")
+
+[display]
+
+window/size/viewport_width=1152
+window/size/viewport_height=648
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"

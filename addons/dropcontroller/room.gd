@@ -17,7 +17,18 @@ signal player_left(player: Dictionary, reason: String)
 ## Every input event from any phone. Payload shape is template-specific.
 signal controller_input(player: Dictionary, input: Dictionary)
 
-## A phone's effective transport flipped (eg. direct-wan → relay on a WiFi change).
+## A phone's effective transport settled or flipped (eg. relay → local once
+## ICE completes, or direct-wan → relay on a WiFi change).
+##
+## Every player starts at `"relay"`: the room genuinely does carry their input
+## over the server relay until their WebRTC connection is up, and the phone
+## only reports its transport once its ICE candidate pair is nominated. So a
+## `"relay"` reading immediately after `player_joined` means "still
+## connecting", not "gave up". If no change arrives within a few seconds the
+## connection has settled on relay for real — usually a symmetric NAT, or no
+## WebRTC implementation in this build (see `DropController.webrtc_available()`).
+##
+## For a reading that cannot be stale, use `is_direct(player_id)` instead.
 signal transport_changed(player: Dictionary, transport: String)
 
 ## Host's signaling WS dropped ("disconnected") or came back ("connected").
@@ -60,10 +71,31 @@ func _init_with(params: Dictionary) -> void:
 	_transport = params.transport
 
 	_ws = WebSocketPeer.new()
-	var ws_url := _host_ws_url + "?key=" + String(_api_key).uri_encode()
+	var ws_url := _ws_scheme(_host_ws_url) + "?key=" + String(_api_key).uri_encode()
 	var err := _ws.connect_to_url(ws_url)
 	if err != OK:
-		push_error("DropControllerRoom: WebSocket connect failed (%d)" % err)
+		push_error("DropControllerRoom: WebSocket connect failed (%d) for %s" % [err, ws_url])
+
+## The server hands back `hostWsUrl` on the http(s) origin it was configured
+## with. Browsers accept that — the WHATWG WebSocket constructor normalises
+## http→ws / https→wss internally — but Godot's WebSocketPeer rejects any
+## scheme that isn't literally ws:// or wss://, so we normalise it ourselves.
+## Anything already ws://-schemed (or unrecognised) is passed through untouched.
+static func _ws_scheme(url: String) -> String:
+	if url.begins_with("https://"):
+		return "wss://" + url.substr(8)
+	if url.begins_with("http://"):
+		return "ws://" + url.substr(7)
+	return url
+
+func _notification(what: int) -> void:
+	# Close the room when the game quits or this node is freed, so a
+	# force-quit session doesn't leave the room open server-side. Deliberately
+	# NOT done on _exit_tree: leaving the tree is reversible (a reparent, a
+	# scene swap) and shouldn't invalidate the join code. close() is
+	# idempotent, so calling it yourself as well is fine.
+	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_PREDELETE:
+		close()
 
 func _process(_delta: float) -> void:
 	if _closed:
@@ -73,6 +105,8 @@ func _process(_delta: float) -> void:
 		peer.poll()
 
 func _poll_ws() -> void:
+	if _ws == null:
+		return
 	_ws.poll()
 	var state := _ws.get_ready_state()
 	if state == WebSocketPeer.STATE_OPEN:
@@ -165,10 +199,31 @@ func _on_player_leave(player_id: String, reason: String) -> void:
 		player_left.emit(p, reason)
 
 func _send_ws(msg: Dictionary) -> void:
-	if _ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
+	if _ws != null and _ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
 		_ws.send_text(JSON.stringify(msg))
 
 # === Public API ===
+
+## True when this player's WebRTC data channel is open — i.e. their input is
+## travelling peer-to-peer rather than through the server relay.
+##
+## Prefer this over reading `player.transport`. The `transport` string is what
+## the [i]server[/i] believes, reported by the phone after its ICE settles, and
+## it starts at `"relay"` for every player; `is_direct()` is local ground truth
+## from this process's own SCTP stack and cannot be stale.
+func is_direct(player_id: String) -> bool:
+	if not _peers.has(player_id):
+		return false
+	return _peers[player_id].channel_open()
+
+## Ids of every player currently on a direct peer-to-peer channel.
+func direct_players() -> Array:
+	var out := []
+	for pid in _peers:
+		if _peers[pid].channel_open():
+			out.append(pid)
+	return out
+
 
 ## Send a JSON payload to every connected phone over its data channel.
 func broadcast(payload: Variant) -> void:
@@ -202,8 +257,11 @@ func close() -> void:
 	if _closed:
 		return
 	_closed = true
-	_send_ws({"type": "close"})
-	_ws.close(1000, "closed by host")
+	# close() now also runs from _notification (quit / free), which can reach a
+	# room that never got as far as _init_with, so don't assume a socket.
+	if _ws != null:
+		_send_ws({"type": "close"})
+		_ws.close(1000, "closed by host")
 	for peer in _peers.values():
 		peer.close()
 	_peers.clear()

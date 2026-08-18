@@ -98,8 +98,8 @@ static func _avatar_rings(seed: String) -> String:
 	var c2 := "hsl(%d 70%% 60%%)" % ((base_hue + 40) % 360)
 	var c3 := "hsl(%d 70%% 65%%)" % ((base_hue + 80) % 360)
 	var r1 := 44
-	var r2 := 30.0 + prng.call() * 8.0
-	var r3 := 14.0 + prng.call() * 8.0
+	var r2: float = 30.0 + prng.call() * 8.0
+	var r3: float = 14.0 + prng.call() * 8.0
 	var inner := '<rect width="100" height="100" fill="%s" />' % bg
 	inner += '<circle cx="50" cy="50" r="%d" fill="%s" />' % [r1, c1]
 	inner += '<circle cx="50" cy="50" r="%.2f" fill="%s" />' % [r2, c2]
