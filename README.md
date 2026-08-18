@@ -69,9 +69,10 @@ need to enable the plugin for the SDK to work.
 Grab an `app_id` + `api_key` from the [dashboard](https://usedropcontroller.dev/app).
 
 **Do not paste them into a script you commit.** `host()` reads
-`DROPCONTROLLER_APP_ID` and `DROPCONTROLLER_API_KEY` from the environment when
-they are not passed explicitly, and `DropController.credentials()` will also
-read a gitignored `ConfigFile`:
+`DROPCONTROLLER_APP_ID`, `DROPCONTROLLER_HOST_TOKEN` and
+`DROPCONTROLLER_API_KEY` from the environment when they are not passed
+explicitly, and `DropController.credentials()` will also read a gitignored
+`ConfigFile`:
 
 ```gdscript
 # user:// resolves outside your project, so this can never be committed.
@@ -83,20 +84,78 @@ opts["controller_template"] = "gamepad"
 var room := await DropController.host(opts)
 ```
 
-> ### ⚠️ An `api_key` cannot be kept secret in a distributed build
+> ### ⚠️ Never ship an `api_key` in a distributed build
 >
 > Other SDKs can tell you to "keep the key server-side", but in Godot **the SDK
-> is the host** — the key has to be wherever the host runs. If you ship a game
-> binary with a key in it, that key is extractable by anyone you hand the build
-> to, and it can create rooms and spend your quota.
+> is the host** — a credential has to be wherever the host runs. A `bk_` key
+> never expires and can create unlimited rooms, so a build containing one hands
+> that power to anyone who has the binary.
 >
-> Today this SDK is suitable for **builds you control**: an arcade cabinet, an
-> installation, a local event, a machine you run yourself. There is currently no
-> short-lived host-token exchange, so for a game distributed to strangers there
-> is no way to use this safely yet. If that is your case, please
-> [open an issue](https://github.com/dropcontroller-dev/dropcontroller-godot/issues) —
-> it is the change that would unblock you and it needs to be prioritised by
-> demand.
+> Use an `api_key` for local development and for hosts you control (an arcade
+> cabinet, an installation, a machine you run yourself). For anything you hand
+> to strangers, ship **nothing**, and fetch a short-lived host token at runtime
+> — see below.
+
+## Shipping a build: short-lived host tokens
+
+A host token (`ht_…`) is the credential you *can* ship, because you don't ship
+it — the game fetches one when it wants to host. Your server keeps the `bk_`
+secret; the token it hands back expires and can only open a bounded number of
+rooms.
+
+```
+your server (holds bk_)            your game (holds nothing)
+        │                                    │
+        │  ◄──────── "I want to host" ───────┤
+        │                                    │
+        ├─ POST /api/host-tokens ─► DropController
+        │  Authorization: Bearer bk_…        │
+        │  ◄──── { hostToken: "ht_…" } ──────┤
+        │                                    │
+        ├──────────── ht_… ─────────────────►│
+        │                                    ├─ DropController.host({host_token})
+```
+
+Mint one from your backend:
+
+```bash
+curl -X POST https://usedropcontroller.dev/api/host-tokens   -H "Authorization: Bearer $DROPCONTROLLER_API_KEY"   -H "content-type: application/json"   -d '{"appId":"app_xxxxxxxxxxxx","ttlSeconds":7200,"maxRooms":1}'
+```
+
+```json
+{ "hostToken": "ht_…", "tokenId": "htk_…", "expiresAt": 1750000000000, "maxRooms": 1 }
+```
+
+Then in the game:
+
+```gdscript
+var room := await DropController.host({
+    "app_id": "app_xxxxxxxxxxxx",   # not a secret — safe to embed
+    "host_token": token_from_your_server,
+    "controller_template": "gamepad",
+})
+```
+
+| | `api_key` (`bk_`) | host token (`ht_`) |
+|---|---|---|
+| Expires | never | `ttlSeconds`, default 2h, max 24h |
+| Rooms | unlimited | `maxRooms`, default 1, max 100 |
+| Can mint tokens | yes | **no** |
+| Reaches other rooms | any room of its app | only the rooms it opened |
+| Revocable | delete the key | `DELETE /api/host-tokens/:tokenId` |
+| Safe to ship | **no** | yes |
+
+`app_id` is an identifier, not a secret — embedding it is fine.
+
+**The token must outlive the session.** Expiry is checked whenever the token is
+used, including when the host socket re-attaches, so a token that dies mid-game
+cannot reconnect. Size `ttlSeconds` to your longest expected session.
+
+**No backend?** Then there is nowhere to keep the `bk_` secret, and this
+exchange cannot help you — a credential embedded in a binary you hand out is
+extractable no matter what shape it takes. Either run a minimal token endpoint
+(it is a dozen lines in any language), or restrict yourself to hosts you
+control.
 
 ## Quickstart
 
@@ -306,8 +365,9 @@ scene swap should not invalidate a live join code.
 
 | Option | Required | Default | Notes |
 |---|---|---|---|
-| `app_id` | yes | `$DROPCONTROLLER_APP_ID` | From the dashboard |
-| `api_key` | yes | `$DROPCONTROLLER_API_KEY` | See the security note above |
+| `app_id` | yes | `$DROPCONTROLLER_APP_ID` | From the dashboard. Not a secret |
+| `host_token` | one of | `$DROPCONTROLLER_HOST_TOKEN` | Short-lived `ht_`. **Use this in anything you distribute** |
+| `api_key` | one of | `$DROPCONTROLLER_API_KEY` | `bk_`. Dev and self-hosted only — never ship it |
 | `controller_template` | no | app default | Overrides the dashboard default |
 | `transport` | no | `"auto"` | `"auto"` / `"local-only"` / `"relay-only"` |
 | `api_url` | no | prod | Override origin for self-host / testing |

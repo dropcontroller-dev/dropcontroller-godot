@@ -42,6 +42,12 @@ production server; the third meant no Godot game was ever actually peer-to-peer.
 
 ### Added
 
+- **Short-lived host tokens.** `host()` now accepts a `host_token` (`ht_`)
+  alongside `api_key`, so a distributed build need not carry a permanent
+  secret: your server holds the `bk_` key and mints a token that expires and
+  can open a bounded number of rooms. See "Shipping a build" in the README and
+  docs/architecture/host-tokens.md. Also readable from
+  `DROPCONTROLLER_HOST_TOKEN`.
 - `DropControllerQR` — a dependency-free ISO/IEC 18004 QR encoder (byte mode,
   versions 1–10, all four EC levels) with `encode()`, `encode_to_image()` and
   `encode_to_texture()`. Scanning a QR is the product's core flow and Godot has
@@ -88,8 +94,10 @@ production server; the third meant no Godot game was ever actually peer-to-peer.
 - The avatar docs recommended an "SVG-to-texture addon"; Godot 4 rasterises SVG
   in core via `Image.load_svg_from_string()`. Replaced with the three lines
   that work.
-- Added a plainly-worded warning that an `api_key` cannot be kept secret in a
-  distributed build, since in Godot the SDK *is* the host.
+- Replaced the "an api_key cannot be kept secret in a distributed build"
+  warning with the fix: a "Shipping a build" section covering the host-token
+  exchange, and a table of exactly what a token can and cannot do. The warning
+  against shipping a `bk_` key stands.
 
 ## 0.1.0 — Unreleased
 

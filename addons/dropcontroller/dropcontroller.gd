@@ -34,6 +34,11 @@ const _DEFAULT_API_URL := "https://usedropcontroller.dev"
 const ENV_APP_ID := "DROPCONTROLLER_APP_ID"
 const ENV_API_KEY := "DROPCONTROLLER_API_KEY"
 
+## Environment variable read as a fallback for `host_token`. Set this on a
+## machine you control (an arcade cabinet, a kiosk) to keep even the token out
+## of the build.
+const ENV_HOST_TOKEN := "DROPCONTROLLER_HOST_TOKEN"
+
 ## Default path for a gitignored credentials file. Godot resolves `user://` to
 ## a per-user application data directory, so nothing here can be committed.
 const CREDENTIALS_PATH := "user://dropcontroller.cfg"
@@ -68,7 +73,11 @@ static func webrtc_available() -> bool:
 ##
 ## `options` keys:
 ##   - app_id (required): your `app_xxx` from the dashboard
-##   - api_key (required): your `bk_xxx` scoped to that app
+##   - host_token: a short-lived `ht_xxx` from your own server. Prefer this in
+##     anything you distribute — see "Shipping a build" in the README.
+##   - api_key: your `bk_xxx`. Convenient for local development and for hosts
+##     you control, but it never expires, so shipping it in a build hands the
+##     key to anyone who has the binary.
 ##   - controller_template (optional): override the app's default template
 ##   - transport (optional): "auto" | "local-only" | "relay-only"; default "auto"
 ##   - api_url (optional): override the API origin (self-host / testing)
@@ -76,11 +85,18 @@ static func host(options: Dictionary) -> DropControllerRoom:
 	# Credentials may come from the options dict or, so they need not be
 	# committed to source control, from the environment. See `credentials()`.
 	var app_id := String(options.get("app_id", OS.get_environment(ENV_APP_ID)))
+	# A short-lived host token is the credential you can safely ship — see
+	# `host_token` in the docs above. It is presented exactly like an api_key,
+	# so everything downstream is identical; only where it came from differs.
+	var host_token := String(options.get("host_token", OS.get_environment(ENV_HOST_TOKEN)))
 	var api_key := String(options.get("api_key", OS.get_environment(ENV_API_KEY)))
-	if app_id == "" or api_key == "":
+	var credential := host_token if host_token != "" else api_key
+
+	if app_id == "" or credential == "":
 		push_error(
-			"DropController.host: app_id and api_key are required — pass them in options, "
-			+ "or set the %s / %s environment variables" % [ENV_APP_ID, ENV_API_KEY]
+			"DropController.host: app_id plus either host_token or api_key are required — "
+			+ "pass them in options, or set the %s / %s / %s environment variables"
+			% [ENV_APP_ID, ENV_HOST_TOKEN, ENV_API_KEY]
 		)
 		return null
 
@@ -104,7 +120,7 @@ static func host(options: Dictionary) -> DropControllerRoom:
 
 	var headers := PackedStringArray([
 		"Content-Type: application/json",
-		"Authorization: Bearer " + api_key,
+		"Authorization: Bearer " + credential,
 	])
 	var create_res := await _http_json(
 		api_url + "/api/rooms",
@@ -140,7 +156,7 @@ static func host(options: Dictionary) -> DropControllerRoom:
 	room.name = "DropControllerRoom"
 	room._init_with({
 		"api_url": api_url,
-		"api_key": api_key,
+		"api_key": credential,
 		"code": created.code,
 		"qr_url": created.qrUrl,
 		"host_ws_url": created.hostWsUrl,
@@ -186,12 +202,15 @@ static func _fetch_ice_servers(api_url: String, code: String) -> Array:
 static func credentials(path: String = CREDENTIALS_PATH) -> Dictionary:
 	var out := {}
 	var env_app := OS.get_environment(ENV_APP_ID)
+	var env_token := OS.get_environment(ENV_HOST_TOKEN)
 	var env_key := OS.get_environment(ENV_API_KEY)
 	if env_app != "":
 		out["app_id"] = env_app
+	if env_token != "":
+		out["host_token"] = env_token
 	if env_key != "":
 		out["api_key"] = env_key
-	if out.size() == 2:
+	if out.has("app_id") and (out.has("host_token") or out.has("api_key")):
 		return out
 
 	var cfg := ConfigFile.new()
@@ -201,6 +220,10 @@ static func credentials(path: String = CREDENTIALS_PATH) -> Dictionary:
 		var a := String(cfg.get_value("dropcontroller", "app_id", ""))
 		if a != "":
 			out["app_id"] = a
+	if not out.has("host_token"):
+		var t := String(cfg.get_value("dropcontroller", "host_token", ""))
+		if t != "":
+			out["host_token"] = t
 	if not out.has("api_key"):
 		var k := String(cfg.get_value("dropcontroller", "api_key", ""))
 		if k != "":
